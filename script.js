@@ -1,10 +1,6 @@
-// Control-Buss (VERSÃO DEFINITIVA COM CORREÇÕES DE CONTAGEM)
-// new import pictures
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-// import { getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-
 
 // CONFIGURAÇÃO DO FIREBASE
 const firebaseConfig = {
@@ -22,12 +18,21 @@ const storage = getStorage(app);
 
 let cacheOnibus = [];
 let cacheCampanhas = [];
+let statusCarregamento = { onibus: false, campanhas: false };
+
+// UTILS: Pega a data de 'hoje' corrigida para o fuso horário local (Brasil), evitando bugs de virada de data às 21h (UTC)
+function getHojeLocal() {
+    const tzOffset = (new Date()).getTimezoneOffset() * 60000;
+    return new Date(Date.now() - tzOffset).toISOString().split('T')[0];
+}
 
 async function verificarCampanhasVencidas() {
-    const hoje = new Date().toISOString().split('T')[0];
+    const hoje = getHojeLocal();
     const campanhasVencidas = cacheCampanhas.filter(c => c.fim < hoje);
 
-    if (campanhasVencidas.length === 0) return;
+    // Conjuntos para detectar "Fantasmas" (campanhas apagadas ou renomeadas)
+    const nomesCampanhasNormais = new Set(cacheCampanhas.filter(c => c.tipo === 'normal' || !c.tipo).map(c => c.nome));
+    const nomesCampanhasBackseat = new Set(cacheCampanhas.filter(c => c.tipo === 'backseat').map(c => c.nome));
 
     const promessasAtualizacao = [];
 
@@ -36,8 +41,10 @@ async function verificarCampanhasVencidas() {
         let updates = {};
 
         if (o.campanha) {
-            const campNormal = campanhasVencidas.find(c => c.nome === o.campanha && (c.tipo === 'normal' || !c.tipo));
-            if (campNormal) {
+            const campNormalVencida = campanhasVencidas.find(c => c.nome === o.campanha && (c.tipo === 'normal' || !c.tipo));
+            const ehFantasma = !nomesCampanhasNormais.has(o.campanha);
+
+            if (campNormalVencida || ehFantasma) {
                 o.campanha = "";
                 updates.campanha = "";
                 alterado = true;
@@ -45,8 +52,10 @@ async function verificarCampanhasVencidas() {
         }
 
         if (o.campanha_backseat) {
-            const campBackseat = campanhasVencidas.find(c => c.nome === o.campanha_backseat && c.tipo === 'backseat');
-            if (campBackseat) {
+            const campBackseatVencida = campanhasVencidas.find(c => c.nome === o.campanha_backseat && c.tipo === 'backseat');
+            const ehFantasma = !nomesCampanhasBackseat.has(o.campanha_backseat);
+
+            if (campBackseatVencida || ehFantasma) {
                 o.campanha_backseat = "";
                 updates.campanha_backseat = "";
                 alterado = true;
@@ -62,89 +71,49 @@ async function verificarCampanhasVencidas() {
     if (promessasAtualizacao.length > 0) {
         try {
             await Promise.all(promessasAtualizacao);
-            console.log("Veículos desvinculados de campanhas vencidas.");
+            console.log("Auto-Reparo: Veículos descolados de campanhas vencidas ou fantasmas.");
         } catch (error) {
             console.error("Erro ao limpar campanhas:", error);
         }
     }
 }
 
-/* window.carregarDados = async function() {
-    try {
-        const snapOnibus = await getDocs(collection(db, "onibus"));
-        cacheOnibus = snapOnibus.docs.map(d => ({ id: d.id, ...d.data() }));
-        cacheOnibus.sort((a, b) => Number(a.prefixo) - Number(b.prefixo));
-
-        const snapCampanhas = await getDocs(collection(db, "campanhas"));
-        cacheCampanhas = snapCampanhas.docs.map(d => ({ id: d.id, ...d.data() }));
-        cacheCampanhas.reverse();
-
-        await verificarCampanhasVencidas();
-
-        atualizarMetricas();
-        renderizarTabelaOnibus(cacheOnibus);
-        renderizarTabelaCampanhas();
-    } catch (error) {
-        console.error("Erro ao carregar dados:", error);
-    }
-}; */
-// Variável de controle para saber se as duas coleções já carregaram a 1ª vez
-let statusCarregamento = { onibus: false, campanhas: false };
-
 window.carregarDados = function() {
-    // 1. Escuta contínua da coleção "onibus"
     onSnapshot(collection(db, "onibus"), (snapshot) => {
         cacheOnibus = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         cacheOnibus.sort((a, b) => Number(a.prefixo) - Number(b.prefixo));
-        
         statusCarregamento.onibus = true;
         processarAtualizacaoTempoReal();
-    }, (error) => {
-        console.error("Erro no listener de ônibus:", error);
     });
 
-    // 2. Escuta contínua da coleção "campanhas"
     onSnapshot(collection(db, "campanhas"), (snapshot) => {
         cacheCampanhas = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         cacheCampanhas.reverse(); 
-        
         statusCarregamento.campanhas = true;
         processarAtualizacaoTempoReal();
-    }, (error) => {
-        console.error("Erro no listener de campanhas:", error);
     });
 };
 
-// Nova função central para processar as mudanças em tempo real
 async function processarAtualizacaoTempoReal() {
-    // Só atualiza a tela se tanto os ônibus quanto as campanhas já tiverem sido baixados
     if (!statusCarregamento.onibus || !statusCarregamento.campanhas) return;
-
-    // Executa sua regra de desvincular campanhas vencidas
     await verificarCampanhasVencidas();
-
-    // Atualiza os cards superiores (Frota, Livres, etc)
     atualizarMetricas();
-    
-    // Atualiza as tabelas de campanhas
     renderizarTabelaCampanhas();
 
-    // Atualiza a tabela de ônibus (respeitando se o usuário está com o filtro/pesquisa ativo)
     const inputFiltro = document.getElementById("filtro-onibus");
     if (inputFiltro && inputFiltro.value.trim() !== "") {
-        window.filtrarOnibus(); // Aplica o filtro em cima dos dados novos
+        window.filtrarOnibus(); 
     } else {
         renderizarTabelaOnibus(cacheOnibus);
     }
 }
 
-// CORREÇÃO 1: Matemática rigorosa dos veículos livres baseada nas campanhas ativas
 function atualizarMetricas() {
     const total = cacheOnibus.length;
     const operando = cacheOnibus.filter(o => o.status === 'Operando').length;
     const parados = cacheOnibus.filter(o => o.status === 'Parado' || o.status === 'Em Manutenção').length;
     
-    const hoje = new Date().toISOString().split('T')[0];
+    const hoje = getHojeLocal();
 
     const campanhasAtivasTradicionais = cacheCampanhas.filter(c => c.fim >= hoje && (c.tipo === 'normal' || !c.tipo));
     const campanhasAtivasBackseat = cacheCampanhas.filter(c => c.fim >= hoje && c.tipo === 'backseat');
@@ -168,10 +137,6 @@ function atualizarMetricas() {
     
     if (document.getElementById("metric-livres-tradicional")) document.getElementById("metric-livres-tradicional").innerText = dispTradicional;
     if (document.getElementById("metric-livres-backseat")) document.getElementById("metric-livres-backseat").innerText = dispBackseat;
-    
-    if (document.getElementById("metric-sem-campanha")) {
-        document.getElementById("metric-sem-campanha").innerText = dispTradicional;
-    }
 }
 
 window.renderizarTabelaOnibus = function(lista) {
@@ -179,7 +144,7 @@ window.renderizarTabelaOnibus = function(lista) {
     if (!tbody) return;
     
     if (lista.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-gray-500">Nenhum ônibus cadastrado.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="py-6 text-center text-gray-500">Nenhum ônibus encontrado.</td></tr>`;
         return;
     }
 
@@ -191,13 +156,10 @@ window.renderizarTabelaOnibus = function(lista) {
 
         const linhaTexto = o.linha && o.linha.trim() !== '' ? o.linha : `<span class="text-gray-400 italic">Não informada</span>`;
         const garagemTexto = o.garagem || `<span class="text-gray-400 italic">Não informada</span>`;
-        
         const campanhaTexto = o.campanha && o.campanha.trim() !== '' ? `<span class="px-2 py-0.5 text-xs font-medium rounded bg-indigo-50 text-indigo-700">${o.campanha}</span>` : `<span class="text-gray-400 italic">Sem Campanha</span>`;
         const backseatTexto = o.campanha_backseat && o.campanha_backseat.trim() !== '' ? `<span class="px-2 py-0.5 text-xs font-medium rounded bg-purple-50 text-purple-700">${o.campanha_backseat}</span>` : `<span class="text-gray-400 italic">Sem Backseat</span>`;
-        // button new picture
-        //const iconeVerFoto = o.foto_url ? `<a href="${o.foto_url}" target="_blank" class="text-blue-500 text-xs ml-2 hover:underline"><i class="fa-solid fa-image"></i> Ver</a>` : '';
-       const iconeVerFoto = o.foto_url ? `<button onclick="abrirModalVerFoto('${o.foto_url}')" class="text-blue-500 text-xs ml-2 hover:underline"><i class="fa-solid fa-image"></i> Ver</button>` : '';
-       const btnFoto = `<button onclick="abrirModalFoto('${o.id}', '${o.prefixo}')" title="Comprovação Fotográfica" class="text-emerald-600 hover:text-emerald-800 p-1"><i class="fa-solid fa-camera"></i></button>`;
+        const iconeVerFoto = o.foto_url ? `<button onclick="abrirModalVerFoto('${o.foto_url}')" class="text-blue-500 text-xs ml-2 hover:underline"><i class="fa-solid fa-image"></i> Ver</button>` : '';
+        const btnFoto = `<button onclick="abrirModalFoto('${o.id}', '${o.prefixo}')" title="Comprovação Fotográfica" class="text-emerald-600 hover:text-emerald-800 p-1"><i class="fa-solid fa-camera"></i></button>`;
 
         return `
             <tr class="hover:bg-gray-50 transition border-b border-gray-100">
@@ -214,12 +176,11 @@ window.renderizarTabelaOnibus = function(lista) {
                 </td>
             </tr>
         `;
-
     }).join('');
 };
 
 window.renderizarTabelaCampanhas = function() {
-    const hoje = new Date().toISOString().split('T')[0];
+    const hoje = getHojeLocal();
 
     const normais = cacheCampanhas.filter(c => c.fim >= hoje && (c.tipo === 'normal' || !c.tipo));
     const backseats = cacheCampanhas.filter(c => c.fim >= hoje && c.tipo === 'backseat');
@@ -239,7 +200,7 @@ function gerarLinhasHTML(lista, tbodyId, mensagemVazio) {
         return;
     }
 
-    const hoje = new Date().toLocaleDateString('en-CA');
+    const hoje = getHojeLocal();
 
     tbody.innerHTML = lista.map(c => {
         let statusBadge = '';
@@ -247,7 +208,6 @@ function gerarLinhasHTML(lista, tbodyId, mensagemVazio) {
         else if (hoje > c.fim) statusBadge = `<span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-rose-100 text-rose-800">Vencida</span>`;
         else statusBadge = `<span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">Ativa</span>`;
 
-        // CORREÇÃO 2: Lógica visual X de Y adaptada para campanhas novas e antigas
         const historico = c.historico_veiculos && c.historico_veiculos.length > 0 ? c.historico_veiculos : (c.veiculos || []);
         const qtdOriginal = historico.length; 
         
@@ -256,7 +216,6 @@ function gerarLinhasHTML(lista, tbodyId, mensagemVazio) {
         ).length;
 
         let textoVeiculos = '';
-        
         if (hoje > c.fim) {
             textoVeiculos = `${qtdOriginal} veículos`;
         } else {
@@ -309,7 +268,7 @@ window.abrirDetalhesCampanha = function(idCampanha) {
     }
 
     const tbody = document.getElementById("tabela-detalhes-onibus");
-    const hoje = new Date().toLocaleDateString('en-CA');
+    const hoje = getHojeLocal();
 
     if (onibusDaCampanha.length === 0) {
         tbody.innerHTML = `<tr><td colspan="4" class="py-4 text-center text-gray-500 italic">Nenhum veículo encontrado no sistema.</td></tr>`;
@@ -336,7 +295,6 @@ window.abrirDetalhesCampanha = function(idCampanha) {
             `;
         }).join('');
     }
-
     document.getElementById("modal-detalhes-campanha").classList.remove("hidden");
 };
 
@@ -403,7 +361,6 @@ window.salvarOnibus = async function(event) {
             const objAntigo = cacheOnibus.find(o => o.id === id);
             if (objAntigo && objAntigo.campanha) dadosOnibus.campanha = objAntigo.campanha;
             if (objAntigo && objAntigo.campanha_backseat) dadosOnibus.campanha_backseat = objAntigo.campanha_backseat;
-
             await updateDoc(doc(db, "onibus", id), dadosOnibus);
         } else {
             dadosOnibus.campanha = "";
@@ -411,7 +368,6 @@ window.salvarOnibus = async function(event) {
             await addDoc(collection(db, "onibus"), dadosOnibus);
         }
         fecharModalOnibus();
-        //carregarDados();
     } catch (error) {
         console.error("Erro ao salvar ônibus:", error);
     }
@@ -425,7 +381,6 @@ window.deletarOnibus = async function(id) {
     if (confirm("Deseja realmente excluir este ônibus?")) {
         try {
             await deleteDoc(doc(db, "onibus", id));
-            //carregarDados();
         } catch (error) {
             console.error("Erro ao excluir ônibus:", error);
         }
@@ -513,7 +468,6 @@ window.selecionarTodosOnibus = function(marcar) {
     checkboxes.forEach(cb => cb.checked = marcar);
 };
 
-// CORREÇÃO 3: Varredura Rigorosa na hora de salvar, limpando campanhas antigas automaticamente
 window.salvarCampanha = async function(event) {
     event.preventDefault();
     const id = document.getElementById("campanha-id").value; 
@@ -553,24 +507,34 @@ window.salvarCampanha = async function(event) {
 
         const promessasAtualizacao = [];
 
-        // PASSO 1: Varredura limpando as outras campanhas
+        // PASSO 1: Varredura limpando as outras campanhas (Agora agrupado para evitar bug de Race Condition)
+        const limpezas = {};
+        
         for (const prefixo of prefixosSelecionados) {
             const onibusNoBanco = cacheOnibus.find(o => o.prefixo === prefixo);
             if (onibusNoBanco) {
-                const campanhaAntiga = tipo === 'normal' ? onibusNoBanco.campanha : onibusNoBanco.campanha_backseat;
+                const campanhaAnteriorBus = tipo === 'normal' ? onibusNoBanco.campanha : onibusNoBanco.campanha_backseat;
                 
-                if (campanhaAntiga && campanhaAntiga !== nome) {
-                    const campanhaParaLimpar = cacheCampanhas.find(c => c.nome === campanhaAntiga && (c.tipo === tipo || (!c.tipo && tipo === 'normal')));
+                if (campanhaAnteriorBus && campanhaAnteriorBus !== nome) {
+                    const campanhaParaLimpar = cacheCampanhas.find(c => c.nome === campanhaAnteriorBus && (c.tipo === tipo || (!c.tipo && tipo === 'normal')));
                     
                     if (campanhaParaLimpar) {
-                        const novaLista = (campanhaParaLimpar.veiculos || []).filter(v => v !== prefixo);
-                        promessasAtualizacao.push(updateDoc(doc(db, "campanhas", campanhaParaLimpar.id), { veiculos: novaLista }));
+                        if (!limpezas[campanhaParaLimpar.id]) limpezas[campanhaParaLimpar.id] = { doc: campanhaParaLimpar, remover: [] };
+                        limpezas[campanhaParaLimpar.id].remover.push(prefixo);
                     }
                 }
             }
         }
 
-        // PASSO 2: Atualizando os ônibus
+        // Dispara apenas um update consolidado por campanha afetada
+        for (const idCamp in limpezas) {
+            const dadosCamp = limpezas[idCamp].doc;
+            const paraRemover = limpezas[idCamp].remover;
+            const novaLista = (dadosCamp.veiculos || []).filter(v => !paraRemover.includes(v));
+            promessasAtualizacao.push(updateDoc(doc(db, "campanhas", idCamp), { veiculos: novaLista }));
+        }
+
+        // PASSO 2: Atualizando os ônibus (Agora considerando se houve troca de nome da campanha)
         for (let o of cacheOnibus) {
             let updatesOnibus = {};
             let alterouOnibus = false;
@@ -581,7 +545,8 @@ window.salvarCampanha = async function(event) {
                         updatesOnibus.campanha = nome;
                         alterouOnibus = true;
                     }
-                } else if (o.campanha === nome) { 
+                } else if (o.campanha === nome || (nomeAntigo && o.campanha === nomeAntigo)) { 
+                    // Limpa do ônibus se ele foi desmarcado OU se a campanha mudou de nome
                     updatesOnibus.campanha = "";
                     alterouOnibus = true;
                 }
@@ -591,7 +556,7 @@ window.salvarCampanha = async function(event) {
                         updatesOnibus.campanha_backseat = nome;
                         alterouOnibus = true;
                     }
-                } else if (o.campanha_backseat === nome) {
+                } else if (o.campanha_backseat === nome || (nomeAntigo && o.campanha_backseat === nomeAntigo)) {
                     updatesOnibus.campanha_backseat = "";
                     alterouOnibus = true;
                 }
@@ -607,7 +572,6 @@ window.salvarCampanha = async function(event) {
         }
 
         fecharModalCampanha();
-        //carregarDados();
     } catch (error) {
         console.error("Erro ao salvar campanha:", error);
         alert("Erro ao salvar a campanha. Verifique o console.");
@@ -641,32 +605,24 @@ window.deletarCampanha = async function(id, nomeCampanha, tipo) {
             if (promessasOnibus.length > 0) {
                 await Promise.all(promessasOnibus);
             }
-
-            //carregarDados();
         } catch (error) {
             console.error("Erro ao excluir campanha:", error);
             alert("Erro ao excluir. Verifique o console.");
         }
     }
 };
-// --- SISTEMA DE VISUALIZAÇÃO RÁPIDA DE ÔNIBUS LIVRES ---
 
 window.abrirModalLivres = function(tipo) {
-    const hoje = new Date().toISOString().split('T')[0];
-    
-    // 1. Isolar campanhas ativas do tipo clicado (Tradicional ou Backseat)
+    const hoje = getHojeLocal();
     const campanhasAtivas = cacheCampanhas.filter(c => c.fim >= hoje && (tipo === 'normal' ? (c.tipo === 'normal' || !c.tipo) : c.tipo === 'backseat'));
     
-    // 2. Extrair todos os veículos que estão atualmente com adesivo neste tipo
     const veiculosOcupados = new Set();
     campanhasAtivas.forEach(c => {
         if (c.veiculos) c.veiculos.forEach(v => veiculosOcupados.add(v));
     });
 
-    // 3. Filtrar veículos 100% livres (também ocultamos os que estão "Parados/Manutenção")
     const onibusLivres = cacheOnibus.filter(o => !veiculosOcupados.has(o.prefixo) && o.status === 'Operando');
 
-    // 4. Agrupar os veículos resultantes por Garagem
     const garagens = {};
     onibusLivres.forEach(o => {
         const g = (o.garagem && o.garagem.trim() !== '') ? o.garagem : "Outros (Sem Garagem)";
@@ -674,7 +630,6 @@ window.abrirModalLivres = function(tipo) {
         garagens[g].push(o.prefixo);
     });
 
-    // 5. Configurar Cabeçalho do Modal
     const titulo = document.getElementById("titulo-modal-livres");
     const conteudo = document.getElementById("conteudo-modal-livres");
 
@@ -682,7 +637,6 @@ window.abrirModalLivres = function(tipo) {
         ? `<i class="fa-solid fa-bullhorn text-indigo-600 mr-2"></i> Livres (Tradicional)` 
         : `<i class="fa-solid fa-chair text-purple-600 mr-2"></i> Livres (Backseat)`;
 
-    // 6. Gerar os blocos visuais de Garagem + Contagem + Prefixos
     if (Object.keys(garagens).length === 0) {
         conteudo.innerHTML = `<div class="bg-white p-6 rounded-xl border border-gray-200 text-center"><p class="text-gray-500 font-medium">Nenhum veículo operando e livre no momento.</p></div>`;
     } else {
@@ -690,7 +644,6 @@ window.abrirModalLivres = function(tipo) {
         let html = '';
         
         garagensOrdenadas.forEach(g => {
-            // Ordena os números dos ônibus do menor pro maior (Ex: 4001, 4002...)
             const prefixos = garagens[g].sort((a, b) => Number(a) - Number(b));
             const qtd = prefixos.length;
             const corBadge = tipo === 'normal' ? 'bg-indigo-100 text-indigo-800' : 'bg-purple-100 text-purple-800';
@@ -713,17 +666,15 @@ window.abrirModalLivres = function(tipo) {
         });
         conteudo.innerHTML = html;
     }
-
-    // Abre o modal
     document.getElementById("modal-livres").classList.remove("hidden");
 };
 
 window.fecharModalLivres = function() {
     document.getElementById("modal-livres").classList.add("hidden");
 };
+
 let arquivoFotoAtual = null;
 
-// NOVA FUNÇÃO: Comprime a imagem antes do envio (Coração da otimização)
 function comprimirImagem(file, maxWidth, maxHeight, quality) {
     return new Promise((resolve) => {
         const reader = new FileReader();
@@ -735,7 +686,6 @@ function comprimirImagem(file, maxWidth, maxHeight, quality) {
                 let width = img.width;
                 let height = img.height;
 
-                // Mantém a proporção da foto, limitando pelo tamanho máximo
                 if (width > height) {
                     if (width > maxWidth) {
                         height = Math.round(height * (maxWidth / width));
@@ -748,14 +698,12 @@ function comprimirImagem(file, maxWidth, maxHeight, quality) {
                     }
                 }
 
-                // Cria o canvas (tela virtual) para desenhar a imagem redimensionada
                 const canvas = document.createElement('canvas');
                 canvas.width = width;
                 canvas.height = height;
                 const ctx = canvas.getContext('2d');
                 ctx.drawImage(img, 0, 0, width, height);
 
-                // Converte a imagem do canvas para um arquivo Blob (JPEG otimizado)
                 canvas.toBlob((blob) => {
                     resolve(blob);
                 }, 'image/jpeg', quality);
@@ -768,7 +716,6 @@ window.abrirModalFoto = function(id, prefixo) {
     document.getElementById("foto-onibus-id").value = id;
     document.getElementById("foto-prefixo-texto").innerText = `Anexar foto ao Prefixo: ${prefixo}`;
     
-    // Reseta o modal
     document.getElementById("input-foto").value = "";
     document.getElementById("preview-container").classList.add("hidden");
     document.getElementById("imagem-preview").src = "";
@@ -783,26 +730,19 @@ window.fecharModalFoto = function() {
     document.getElementById("modal-foto").classList.add("hidden");
 };
 
-// Envio da foto
-// Comprime na hora que o usuário seleciona ou tira a foto
 window.mostrarPreviewFoto = async function(event) {
     const file = event.target.files[0];
     if (file) {
-        // Mostra um aviso rápido na tela pro usuário saber que tá carregando
         document.getElementById("status-upload").innerText = "Otimizando imagem...";
         document.getElementById("status-upload").classList.remove("hidden");
 
-        // Chama a função de compressão: 
-        // Max 1280px (ótimo para telas de celular/PC) e 75% de qualidade
         const blobComprimido = await comprimirImagem(file, 1280, 1280, 0.75);
         arquivoFotoAtual = blobComprimido;
 
-        // Cria uma URL temporária só pro preview
         document.getElementById("imagem-preview").src = URL.createObjectURL(blobComprimido);
         document.getElementById("preview-container").classList.remove("hidden");
         document.getElementById("btn-enviar-foto").disabled = false;
         
-        // Esconde o aviso de otimização
         document.getElementById("status-upload").classList.add("hidden");
         document.getElementById("status-upload").innerText = "Enviando foto, aguarde...";
     }
@@ -821,11 +761,9 @@ window.salvarFotoBus = async function() {
         btn.innerText = "Enviando...";
         status.classList.remove("hidden");
 
-        // Forçamos a extensão .jpg, pois a compressão converteu tudo para image/jpeg
         const nomeArquivo = `${prefixo}_${Date.now()}.jpg`;
         const caminhoRef = ref(storage, `fotos_garagem/${nomeArquivo}`);
 
-        // O uploadBytes aceita o Blob comprimido sem problemas
         await uploadBytes(caminhoRef, arquivoFotoAtual);
         const urlDownload = await getDownloadURL(caminhoRef);
 
@@ -843,7 +781,7 @@ window.salvarFotoBus = async function() {
         status.classList.add("hidden");
     }
 };
-//show picture on picture
+
 window.abrirModalVerFoto = function(url) {
     document.getElementById("imagem-ampliada").src = url;
     document.getElementById("modal-ver-foto").classList.remove("hidden");
@@ -851,10 +789,7 @@ window.abrirModalVerFoto = function(url) {
 
 window.fecharModalVerFoto = function() {
     document.getElementById("modal-ver-foto").classList.add("hidden");
-    document.getElementById("imagem-ampliada").src = ""; // Limpa a imagem
+    document.getElementById("imagem-ampliada").src = ""; 
 };
-
-
-
 
 window.onload = carregarDados;
