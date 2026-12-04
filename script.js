@@ -1,6 +1,6 @@
-// script.js - Control-Buss (VERSÃO COMPLETA: ORDENAÇÃO, LINHAS NOS MODAIS E RELATÓRIOS)
+// script.js - Control-Buss (FLUXO AUTOMÁTICO ORIGINAL + WRITEBATCH + COPIAR LISTA P/ EQUIPE)
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 // CONFIGURAÇÃO DO FIREBASE
 const firebaseConfig = {
@@ -18,19 +18,22 @@ const db = getFirestore(app);
 let cacheOnibus = [];
 let cacheCampanhas = [];
 let statusCarregamento = { onibus: false, campanhas: false };
+let campanhaDetalhesAtual = null;
 
 // Função auxiliar para data local no formato YYYY-MM-DD (evita bugs de fuso horário à noite)
 function getHojeLocal() {
     return new Date().toLocaleDateString('en-CA');
 }
 
+// DESVINCULAÇÃO AUTOMÁTICA DE CAMPANHAS VENCIDAS (COM WRITEBATCH)
 async function verificarCampanhasVencidas() {
     const hoje = getHojeLocal();
     const campanhasVencidas = cacheCampanhas.filter(c => c.fim < hoje);
 
     if (campanhasVencidas.length === 0) return;
 
-    const promessasAtualizacao = [];
+    const batch = writeBatch(db);
+    let operacoes = 0;
 
     for (let o of cacheOnibus) {
         let alterado = false;
@@ -55,17 +58,17 @@ async function verificarCampanhasVencidas() {
         }
 
         if (alterado) {
-            const docRef = doc(db, "onibus", o.id);
-            promessasAtualizacao.push(updateDoc(docRef, updates));
+            batch.update(doc(db, "onibus", o.id), updates);
+            operacoes++;
         }
     }
 
-    if (promessasAtualizacao.length > 0) {
+    if (operacoes > 0) {
         try {
-            await Promise.all(promessasAtualizacao);
-            console.log("Veículos desvinculados de campanhas vencidas.");
+            await batch.commit();
+            console.log(`${operacoes} veículo(s) desvinculado(s) de campanhas vencidas.`);
         } catch (error) {
-            console.error("Erro ao limpar campanhas:", error);
+            console.error("Erro ao limpar campanhas vencidas:", error);
         }
     }
 }
@@ -91,7 +94,6 @@ window.carregarDados = function() {
             const timeA = a.criadoEm || 0;
             const timeB = b.criadoEm || 0;
             if (timeB !== timeA) return timeB - timeA;
-            // Desempate para campanhas antigas sem 'criadoEm': data de início mais recente primeiro
             if (b.inicio !== a.inicio) return (b.inicio || '').localeCompare(a.inicio || '');
             return b.id.localeCompare(a.id);
         });
@@ -261,6 +263,8 @@ window.abrirDetalhesCampanha = function(idCampanha) {
     const campanha = cacheCampanhas.find(c => c.id === idCampanha);
     if (!campanha) return;
 
+    campanhaDetalhesAtual = campanha;
+
     document.getElementById("modal-detalhes-titulo").innerText = campanha.nome + (campanha.tipo === 'backseat' ? ' (Backseat)' : '');
     document.getElementById("modal-detalhes-inicio").innerText = formatarData(campanha.inicio);
     document.getElementById("modal-detalhes-vencimento").innerText = formatarData(campanha.fim);
@@ -303,10 +307,88 @@ window.abrirDetalhesCampanha = function(idCampanha) {
         }).join('');
     }
 
-    document.getElementById("modal-detalhes-campanha").classList.remove("hidden");
+    // Injeta dinamicamente o botão "Copiar Lista p/ Equipe" no rodapé do modal sem precisar alterar o HTML
+    const modal = document.getElementById("modal-detalhes-campanha");
+    const rodape = modal.querySelector(".border-t.flex.justify-end");
+    if (rodape && !document.getElementById("btn-copiar-detalhes-campanha")) {
+        rodape.classList.remove("justify-end");
+        rodape.classList.add("justify-between", "items-center", "gap-2", "flex-wrap");
+
+        const btnCopiar = document.createElement("button");
+        btnCopiar.id = "btn-copiar-detalhes-campanha";
+        btnCopiar.type = "button";
+        btnCopiar.onclick = window.copiarListaDetalhesCampanha;
+        btnCopiar.className = "px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition shadow-sm flex items-center space-x-1.5";
+        btnCopiar.innerHTML = `<i class="fa-brands fa-whatsapp text-base"></i><span>Copiar Lista p/ Equipe</span>`;
+
+        rodape.insertBefore(btnCopiar, rodape.firstChild);
+    }
+
+    const btnCopiarExistente = document.getElementById("btn-copiar-detalhes-campanha");
+    if (btnCopiarExistente) {
+        btnCopiarExistente.innerHTML = `<i class="fa-brands fa-whatsapp text-base"></i><span>Copiar Lista p/ Equipe</span>`;
+        btnCopiarExistente.classList.remove("bg-emerald-800");
+        btnCopiarExistente.classList.add("bg-emerald-600");
+    }
+
+    modal.classList.remove("hidden");
+};
+
+window.copiarListaDetalhesCampanha = function() {
+    if (!campanhaDetalhesAtual) return;
+    const c = campanhaDetalhesAtual;
+    const hoje = getHojeLocal();
+    const isVencida = hoje > c.fim;
+    const tipoLabel = c.tipo === 'backseat' ? 'Backseat' : 'Tradicional';
+
+    const historico = c.historico_veiculos || c.veiculos || [];
+    const onibusDaCampanha = historico.length > 0
+        ? cacheOnibus.filter(o => historico.includes(o.prefixo))
+        : cacheOnibus.filter(o => o.campanha === c.nome || o.campanha_backseat === c.nome);
+
+    const porGaragem = {};
+    onibusDaCampanha.forEach(o => {
+        const g = (o.garagem && o.garagem.trim() !== '') ? o.garagem : 'Sem Garagem';
+        if (!porGaragem[g]) porGaragem[g] = [];
+        porGaragem[g].push(o);
+    });
+
+    const linhas = [];
+    linhas.push(isVencida
+        ? `*REMOÇÃO DE CAMPANHA VENCIDA*`
+        : `*LISTA DE VEÍCULOS — CAMPANHA ATIVA*`
+    );
+    linhas.push(`*Campanha:* ${c.nome} (${tipoLabel})`);
+    linhas.push(`*Período:* ${formatarData(c.inicio)} a ${formatarData(c.fim)}`);
+    linhas.push(`*Total:* ${onibusDaCampanha.length} veículo(s)`);
+    linhas.push(`----------------------------------------`);
+
+    Object.keys(porGaragem).sort().forEach(g => {
+        const lista = porGaragem[g].sort((a, b) => Number(a.prefixo) - Number(b.prefixo));
+        linhas.push(`\n*${g} (${lista.length}):*`);
+        lista.forEach(o => {
+            const obsStatus = o.status !== 'Operando' ? ` [${o.status}]` : '';
+            linhas.push(`  • ${o.prefixo} — ${o.linha || 'Sem linha'}${obsStatus}`);
+        });
+    });
+
+    navigator.clipboard.writeText(linhas.join('\n')).then(() => {
+        const btn = document.getElementById("btn-copiar-detalhes-campanha");
+        if (btn) {
+            btn.innerHTML = `<i class="fa-solid fa-check"></i><span>Lista Copiada!</span>`;
+            btn.classList.remove("bg-emerald-600");
+            btn.classList.add("bg-emerald-800");
+            setTimeout(() => {
+                btn.innerHTML = `<i class="fa-brands fa-whatsapp text-base"></i><span>Copiar Lista p/ Equipe</span>`;
+                btn.classList.remove("bg-emerald-800");
+                btn.classList.add("bg-emerald-600");
+            }, 2500);
+        }
+    });
 };
 
 window.fecharModalDetalhesCampanha = function() {
+    campanhaDetalhesAtual = null;
     document.getElementById("modal-detalhes-campanha").classList.add("hidden");
 };
 
@@ -361,6 +443,13 @@ window.salvarOnibus = async function(event) {
     const garagem = document.getElementById("onibus-garagem").value;
     const status = document.getElementById("onibus-status").value;
     const linha = document.getElementById("onibus-linha").value.trim();
+
+    // Trava contra prefixo duplicado
+    const prefixoJaExiste = cacheOnibus.some(o => o.prefixo === prefixo && o.id !== id);
+    if (prefixoJaExiste) {
+        alert(`Já existe um ônibus cadastrado com o prefixo "${prefixo}".`);
+        return;
+    }
 
     const dadosOnibus = { prefixo, garagem, status, linha };
 
@@ -477,6 +566,7 @@ window.selecionarTodosOnibus = function(marcar) {
     checkboxes.forEach(cb => cb.checked = marcar);
 };
 
+// SALVAMENTO ATÔMICO COM WRITEBATCH
 window.salvarCampanha = async function(event) {
     event.preventDefault();
     const id = document.getElementById("campanha-id").value; 
@@ -495,6 +585,7 @@ window.salvarCampanha = async function(event) {
 
     try {
         let historico = prefixosSelecionados;
+        const batch = writeBatch(db);
 
         if (id) {
             const campAntiga = cacheCampanhas.find(c => c.id === id);
@@ -503,17 +594,15 @@ window.salvarCampanha = async function(event) {
                 historico = [...new Set([...historicoAntigo, ...prefixosSelecionados])];
             }
 
-            await updateDoc(doc(db, "campanhas", id), { 
+            batch.update(doc(db, "campanhas", id), { 
                 nome, inicio, fim, tipo, veiculos: prefixosSelecionados, historico_veiculos: historico 
             });
         } else {
-            // Salva o timestamp exato da criação para manter a nova campanha sempre no topo
-            await addDoc(collection(db, "campanhas"), { 
+            const novaCampRef = doc(collection(db, "campanhas"));
+            batch.set(novaCampRef, { 
                 nome, inicio, fim, tipo, veiculos: prefixosSelecionados, historico_veiculos: historico, criadoEm: Date.now() 
             });
         }
-
-        const promessasAtualizacao = [];
 
         // PASSO 1: Limpando o veículo das campanhas anteriores
         for (const prefixo of prefixosSelecionados) {
@@ -526,7 +615,7 @@ window.salvarCampanha = async function(event) {
                     
                     if (campanhaParaLimpar) {
                         const novaLista = (campanhaParaLimpar.veiculos || []).filter(v => v !== prefixo);
-                        promessasAtualizacao.push(updateDoc(doc(db, "campanhas", campanhaParaLimpar.id), { veiculos: novaLista }));
+                        batch.update(doc(db, "campanhas", campanhaParaLimpar.id), { veiculos: novaLista });
                     }
                 }
             }
@@ -560,14 +649,11 @@ window.salvarCampanha = async function(event) {
             }
 
             if (alterouOnibus) {
-                promessasAtualizacao.push(updateDoc(doc(db, "onibus", o.id), updatesOnibus));
+                batch.update(doc(db, "onibus", o.id), updatesOnibus);
             }
         }
 
-        if (promessasAtualizacao.length > 0) {
-            await Promise.all(promessasAtualizacao);
-        }
-
+        await batch.commit();
         fecharModalCampanha();
     } catch (error) {
         console.error("Erro ao salvar campanha:", error);
@@ -575,12 +661,13 @@ window.salvarCampanha = async function(event) {
     }
 };
 
+// EXCLUSÃO ATÔMICA COM WRITEBATCH
 window.deletarCampanha = async function(id, nomeCampanha, tipo) {
     if (confirm(`Deseja realmente excluir a campanha "${nomeCampanha}"?`)) {
         try {
-            await deleteDoc(doc(db, "campanhas", id));
+            const batch = writeBatch(db);
+            batch.delete(doc(db, "campanhas", id));
             
-            const promessasOnibus = [];
             for (let o of cacheOnibus) {
                 let alterado = false;
                 let updates = {};
@@ -594,13 +681,11 @@ window.deletarCampanha = async function(id, nomeCampanha, tipo) {
                 }
 
                 if (alterado) {
-                    promessasOnibus.push(updateDoc(doc(db, "onibus", o.id), updates));
+                    batch.update(doc(db, "onibus", o.id), updates);
                 }
             }
 
-            if (promessasOnibus.length > 0) {
-                await Promise.all(promessasOnibus);
-            }
+            await batch.commit();
         } catch (error) {
             console.error("Erro ao excluir campanha:", error);
             alert("Erro ao excluir. Verifique o console.");
