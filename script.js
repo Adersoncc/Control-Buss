@@ -1,7 +1,6 @@
-// script.js - Control-Buss (VERSÃO DEFINITIVA COM CORREÇÕES DE CONTAGEM)
+// script.js - Control-Buss (FLUXO AUTOMÁTICO ORIGINAL + WRITEBATCH + COPIAR LISTA P/ EQUIPE)
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-// import { getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-import { getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 // CONFIGURAÇÃO DO FIREBASE
 const firebaseConfig = {
@@ -18,14 +17,23 @@ const db = getFirestore(app);
 
 let cacheOnibus = [];
 let cacheCampanhas = [];
+let statusCarregamento = { onibus: false, campanhas: false };
+let campanhaDetalhesAtual = null;
 
+// Função auxiliar para data local no formato YYYY-MM-DD (evita bugs de fuso horário à noite)
+function getHojeLocal() {
+    return new Date().toLocaleDateString('en-CA');
+}
+
+// DESVINCULAÇÃO AUTOMÁTICA DE CAMPANHAS VENCIDAS (COM WRITEBATCH)
 async function verificarCampanhasVencidas() {
-    const hoje = new Date().toISOString().split('T')[0];
+    const hoje = getHojeLocal();
     const campanhasVencidas = cacheCampanhas.filter(c => c.fim < hoje);
 
     if (campanhasVencidas.length === 0) return;
 
-    const promessasAtualizacao = [];
+    const batch = writeBatch(db);
+    let operacoes = 0;
 
     for (let o of cacheOnibus) {
         let alterado = false;
@@ -50,42 +58,20 @@ async function verificarCampanhasVencidas() {
         }
 
         if (alterado) {
-            const docRef = doc(db, "onibus", o.id);
-            promessasAtualizacao.push(updateDoc(docRef, updates));
+            batch.update(doc(db, "onibus", o.id), updates);
+            operacoes++;
         }
     }
 
-    if (promessasAtualizacao.length > 0) {
+    if (operacoes > 0) {
         try {
-            await Promise.all(promessasAtualizacao);
-            console.log("Veículos desvinculados de campanhas vencidas.");
+            await batch.commit();
+            console.log(`${operacoes} veículo(s) desvinculado(s) de campanhas vencidas.`);
         } catch (error) {
-            console.error("Erro ao limpar campanhas:", error);
+            console.error("Erro ao limpar campanhas vencidas:", error);
         }
     }
 }
-
-/* window.carregarDados = async function() {
-    try {
-        const snapOnibus = await getDocs(collection(db, "onibus"));
-        cacheOnibus = snapOnibus.docs.map(d => ({ id: d.id, ...d.data() }));
-        cacheOnibus.sort((a, b) => Number(a.prefixo) - Number(b.prefixo));
-
-        const snapCampanhas = await getDocs(collection(db, "campanhas"));
-        cacheCampanhas = snapCampanhas.docs.map(d => ({ id: d.id, ...d.data() }));
-        cacheCampanhas.reverse();
-
-        await verificarCampanhasVencidas();
-
-        atualizarMetricas();
-        renderizarTabelaOnibus(cacheOnibus);
-        renderizarTabelaCampanhas();
-    } catch (error) {
-        console.error("Erro ao carregar dados:", error);
-    }
-}; */
-// Variável de controle para saber se as duas coleções já carregaram a 1ª vez
-let statusCarregamento = { onibus: false, campanhas: false };
 
 window.carregarDados = function() {
     // 1. Escuta contínua da coleção "onibus"
@@ -102,7 +88,15 @@ window.carregarDados = function() {
     // 2. Escuta contínua da coleção "campanhas"
     onSnapshot(collection(db, "campanhas"), (snapshot) => {
         cacheCampanhas = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        cacheCampanhas.reverse(); 
+        
+        // ORDENAÇÃO: Mais recente sempre no topo empurrando as antigas para baixo
+        cacheCampanhas.sort((a, b) => {
+            const timeA = a.criadoEm || 0;
+            const timeB = b.criadoEm || 0;
+            if (timeB !== timeA) return timeB - timeA;
+            if (b.inicio !== a.inicio) return (b.inicio || '').localeCompare(a.inicio || '');
+            return b.id.localeCompare(a.id);
+        });
         
         statusCarregamento.campanhas = true;
         processarAtualizacaoTempoReal();
@@ -111,36 +105,27 @@ window.carregarDados = function() {
     });
 };
 
-// Nova função central para processar as mudanças em tempo real
 async function processarAtualizacaoTempoReal() {
-    // Só atualiza a tela se tanto os ônibus quanto as campanhas já tiverem sido baixados
     if (!statusCarregamento.onibus || !statusCarregamento.campanhas) return;
 
-    // Executa sua regra de desvincular campanhas vencidas
     await verificarCampanhasVencidas();
-
-    // Atualiza os cards superiores (Frota, Livres, etc)
     atualizarMetricas();
-    
-    // Atualiza as tabelas de campanhas
     renderizarTabelaCampanhas();
 
-    // Atualiza a tabela de ônibus (respeitando se o usuário está com o filtro/pesquisa ativo)
     const inputFiltro = document.getElementById("filtro-onibus");
     if (inputFiltro && inputFiltro.value.trim() !== "") {
-        window.filtrarOnibus(); // Aplica o filtro em cima dos dados novos
+        window.filtrarOnibus();
     } else {
         renderizarTabelaOnibus(cacheOnibus);
     }
 }
 
-// CORREÇÃO 1: Matemática rigorosa dos veículos livres baseada nas campanhas ativas
 function atualizarMetricas() {
     const total = cacheOnibus.length;
     const operando = cacheOnibus.filter(o => o.status === 'Operando').length;
     const parados = cacheOnibus.filter(o => o.status === 'Parado' || o.status === 'Em Manutenção').length;
     
-    const hoje = new Date().toISOString().split('T')[0];
+    const hoje = getHojeLocal();
 
     const campanhasAtivasTradicionais = cacheCampanhas.filter(c => c.fim >= hoje && (c.tipo === 'normal' || !c.tipo));
     const campanhasAtivasBackseat = cacheCampanhas.filter(c => c.fim >= hoje && c.tipo === 'backseat');
@@ -161,13 +146,8 @@ function atualizarMetricas() {
     if (document.getElementById("metric-total")) document.getElementById("metric-total").innerText = total;
     if (document.getElementById("metric-operando")) document.getElementById("metric-operando").innerText = operando;
     if (document.getElementById("metric-parados")) document.getElementById("metric-parados").innerText = parados;
-    
     if (document.getElementById("metric-livres-tradicional")) document.getElementById("metric-livres-tradicional").innerText = dispTradicional;
     if (document.getElementById("metric-livres-backseat")) document.getElementById("metric-livres-backseat").innerText = dispBackseat;
-    
-    if (document.getElementById("metric-sem-campanha")) {
-        document.getElementById("metric-sem-campanha").innerText = dispTradicional;
-    }
 }
 
 window.renderizarTabelaOnibus = function(lista) {
@@ -209,7 +189,7 @@ window.renderizarTabelaOnibus = function(lista) {
 };
 
 window.renderizarTabelaCampanhas = function() {
-    const hoje = new Date().toISOString().split('T')[0];
+    const hoje = getHojeLocal();
 
     const normais = cacheCampanhas.filter(c => c.fim >= hoje && (c.tipo === 'normal' || !c.tipo));
     const backseats = cacheCampanhas.filter(c => c.fim >= hoje && c.tipo === 'backseat');
@@ -229,7 +209,7 @@ function gerarLinhasHTML(lista, tbodyId, mensagemVazio) {
         return;
     }
 
-    const hoje = new Date().toLocaleDateString('en-CA');
+    const hoje = getHojeLocal();
 
     tbody.innerHTML = lista.map(c => {
         let statusBadge = '';
@@ -237,7 +217,6 @@ function gerarLinhasHTML(lista, tbodyId, mensagemVazio) {
         else if (hoje > c.fim) statusBadge = `<span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-rose-100 text-rose-800">Vencida</span>`;
         else statusBadge = `<span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">Ativa</span>`;
 
-        // CORREÇÃO 2: Lógica visual X de Y adaptada para campanhas novas e antigas
         const historico = c.historico_veiculos && c.historico_veiculos.length > 0 ? c.historico_veiculos : (c.veiculos || []);
         const qtdOriginal = historico.length; 
         
@@ -246,7 +225,6 @@ function gerarLinhasHTML(lista, tbodyId, mensagemVazio) {
         ).length;
 
         let textoVeiculos = '';
-        
         if (hoje > c.fim) {
             textoVeiculos = `${qtdOriginal} veículos`;
         } else {
@@ -285,6 +263,8 @@ window.abrirDetalhesCampanha = function(idCampanha) {
     const campanha = cacheCampanhas.find(c => c.id === idCampanha);
     if (!campanha) return;
 
+    campanhaDetalhesAtual = campanha;
+
     document.getElementById("modal-detalhes-titulo").innerText = campanha.nome + (campanha.tipo === 'backseat' ? ' (Backseat)' : '');
     document.getElementById("modal-detalhes-inicio").innerText = formatarData(campanha.inicio);
     document.getElementById("modal-detalhes-vencimento").innerText = formatarData(campanha.fim);
@@ -299,7 +279,7 @@ window.abrirDetalhesCampanha = function(idCampanha) {
     }
 
     const tbody = document.getElementById("tabela-detalhes-onibus");
-    const hoje = new Date().toLocaleDateString('en-CA');
+    const hoje = getHojeLocal();
 
     if (onibusDaCampanha.length === 0) {
         tbody.innerHTML = `<tr><td colspan="4" class="py-4 text-center text-gray-500 italic">Nenhum veículo encontrado no sistema.</td></tr>`;
@@ -327,10 +307,88 @@ window.abrirDetalhesCampanha = function(idCampanha) {
         }).join('');
     }
 
-    document.getElementById("modal-detalhes-campanha").classList.remove("hidden");
+    // Injeta dinamicamente o botão "Copiar Lista p/ Equipe" no rodapé do modal sem precisar alterar o HTML
+    const modal = document.getElementById("modal-detalhes-campanha");
+    const rodape = modal.querySelector(".border-t.flex.justify-end");
+    if (rodape && !document.getElementById("btn-copiar-detalhes-campanha")) {
+        rodape.classList.remove("justify-end");
+        rodape.classList.add("justify-between", "items-center", "gap-2", "flex-wrap");
+
+        const btnCopiar = document.createElement("button");
+        btnCopiar.id = "btn-copiar-detalhes-campanha";
+        btnCopiar.type = "button";
+        btnCopiar.onclick = window.copiarListaDetalhesCampanha;
+        btnCopiar.className = "px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition shadow-sm flex items-center space-x-1.5";
+        btnCopiar.innerHTML = `<i class="fa-brands fa-whatsapp text-base"></i><span>Copiar Lista p/ Equipe</span>`;
+
+        rodape.insertBefore(btnCopiar, rodape.firstChild);
+    }
+
+    const btnCopiarExistente = document.getElementById("btn-copiar-detalhes-campanha");
+    if (btnCopiarExistente) {
+        btnCopiarExistente.innerHTML = `<i class="fa-brands fa-whatsapp text-base"></i><span>Copiar Lista p/ Equipe</span>`;
+        btnCopiarExistente.classList.remove("bg-emerald-800");
+        btnCopiarExistente.classList.add("bg-emerald-600");
+    }
+
+    modal.classList.remove("hidden");
+};
+
+window.copiarListaDetalhesCampanha = function() {
+    if (!campanhaDetalhesAtual) return;
+    const c = campanhaDetalhesAtual;
+    const hoje = getHojeLocal();
+    const isVencida = hoje > c.fim;
+    const tipoLabel = c.tipo === 'backseat' ? 'Backseat' : 'Tradicional';
+
+    const historico = c.historico_veiculos || c.veiculos || [];
+    const onibusDaCampanha = historico.length > 0
+        ? cacheOnibus.filter(o => historico.includes(o.prefixo))
+        : cacheOnibus.filter(o => o.campanha === c.nome || o.campanha_backseat === c.nome);
+
+    const porGaragem = {};
+    onibusDaCampanha.forEach(o => {
+        const g = (o.garagem && o.garagem.trim() !== '') ? o.garagem : 'Sem Garagem';
+        if (!porGaragem[g]) porGaragem[g] = [];
+        porGaragem[g].push(o);
+    });
+
+    const linhas = [];
+    linhas.push(isVencida
+        ? `*REMOÇÃO DE CAMPANHA VENCIDA*`
+        : `*LISTA DE VEÍCULOS — CAMPANHA ATIVA*`
+    );
+    linhas.push(`*Campanha:* ${c.nome} (${tipoLabel})`);
+    linhas.push(`*Período:* ${formatarData(c.inicio)} a ${formatarData(c.fim)}`);
+    linhas.push(`*Total:* ${onibusDaCampanha.length} veículo(s)`);
+    linhas.push(`----------------------------------------`);
+
+    Object.keys(porGaragem).sort().forEach(g => {
+        const lista = porGaragem[g].sort((a, b) => Number(a.prefixo) - Number(b.prefixo));
+        linhas.push(`\n*${g} (${lista.length}):*`);
+        lista.forEach(o => {
+            const obsStatus = o.status !== 'Operando' ? ` [${o.status}]` : '';
+            linhas.push(`  • ${o.prefixo} — ${o.linha || 'Sem linha'}${obsStatus}`);
+        });
+    });
+
+    navigator.clipboard.writeText(linhas.join('\n')).then(() => {
+        const btn = document.getElementById("btn-copiar-detalhes-campanha");
+        if (btn) {
+            btn.innerHTML = `<i class="fa-solid fa-check"></i><span>Lista Copiada!</span>`;
+            btn.classList.remove("bg-emerald-600");
+            btn.classList.add("bg-emerald-800");
+            setTimeout(() => {
+                btn.innerHTML = `<i class="fa-brands fa-whatsapp text-base"></i><span>Copiar Lista p/ Equipe</span>`;
+                btn.classList.remove("bg-emerald-800");
+                btn.classList.add("bg-emerald-600");
+            }, 2500);
+        }
+    });
 };
 
 window.fecharModalDetalhesCampanha = function() {
+    campanhaDetalhesAtual = null;
     document.getElementById("modal-detalhes-campanha").classList.add("hidden");
 };
 
@@ -386,6 +444,13 @@ window.salvarOnibus = async function(event) {
     const status = document.getElementById("onibus-status").value;
     const linha = document.getElementById("onibus-linha").value.trim();
 
+    // Trava contra prefixo duplicado
+    const prefixoJaExiste = cacheOnibus.some(o => o.prefixo === prefixo && o.id !== id);
+    if (prefixoJaExiste) {
+        alert(`Já existe um ônibus cadastrado com o prefixo "${prefixo}".`);
+        return;
+    }
+
     const dadosOnibus = { prefixo, garagem, status, linha };
 
     try {
@@ -401,7 +466,6 @@ window.salvarOnibus = async function(event) {
             await addDoc(collection(db, "onibus"), dadosOnibus);
         }
         fecharModalOnibus();
-        //carregarDados();
     } catch (error) {
         console.error("Erro ao salvar ônibus:", error);
     }
@@ -415,7 +479,6 @@ window.deletarOnibus = async function(id) {
     if (confirm("Deseja realmente excluir este ônibus?")) {
         try {
             await deleteDoc(doc(db, "onibus", id));
-            //carregarDados();
         } catch (error) {
             console.error("Erro ao excluir ônibus:", error);
         }
@@ -503,7 +566,7 @@ window.selecionarTodosOnibus = function(marcar) {
     checkboxes.forEach(cb => cb.checked = marcar);
 };
 
-// CORREÇÃO 3: Varredura Rigorosa na hora de salvar, limpando campanhas antigas automaticamente
+// SALVAMENTO ATÔMICO COM WRITEBATCH
 window.salvarCampanha = async function(event) {
     event.preventDefault();
     const id = document.getElementById("campanha-id").value; 
@@ -521,29 +584,27 @@ window.salvarCampanha = async function(event) {
     }
 
     try {
-        let nomeAntigo = null;
         let historico = prefixosSelecionados;
+        const batch = writeBatch(db);
 
         if (id) {
             const campAntiga = cacheCampanhas.find(c => c.id === id);
             if (campAntiga) {
-                nomeAntigo = campAntiga.nome;
                 const historicoAntigo = campAntiga.historico_veiculos || campAntiga.veiculos || [];
                 historico = [...new Set([...historicoAntigo, ...prefixosSelecionados])];
             }
 
-            await updateDoc(doc(db, "campanhas", id), { 
+            batch.update(doc(db, "campanhas", id), { 
                 nome, inicio, fim, tipo, veiculos: prefixosSelecionados, historico_veiculos: historico 
             });
         } else {
-            await addDoc(collection(db, "campanhas"), { 
-                nome, inicio, fim, tipo, veiculos: prefixosSelecionados, historico_veiculos: historico 
+            const novaCampRef = doc(collection(db, "campanhas"));
+            batch.set(novaCampRef, { 
+                nome, inicio, fim, tipo, veiculos: prefixosSelecionados, historico_veiculos: historico, criadoEm: Date.now() 
             });
         }
 
-        const promessasAtualizacao = [];
-
-        // PASSO 1: Varredura limpando as outras campanhas
+        // PASSO 1: Limpando o veículo das campanhas anteriores
         for (const prefixo of prefixosSelecionados) {
             const onibusNoBanco = cacheOnibus.find(o => o.prefixo === prefixo);
             if (onibusNoBanco) {
@@ -554,7 +615,7 @@ window.salvarCampanha = async function(event) {
                     
                     if (campanhaParaLimpar) {
                         const novaLista = (campanhaParaLimpar.veiculos || []).filter(v => v !== prefixo);
-                        promessasAtualizacao.push(updateDoc(doc(db, "campanhas", campanhaParaLimpar.id), { veiculos: novaLista }));
+                        batch.update(doc(db, "campanhas", campanhaParaLimpar.id), { veiculos: novaLista });
                     }
                 }
             }
@@ -588,28 +649,24 @@ window.salvarCampanha = async function(event) {
             }
 
             if (alterouOnibus) {
-                promessasAtualizacao.push(updateDoc(doc(db, "onibus", o.id), updatesOnibus));
+                batch.update(doc(db, "onibus", o.id), updatesOnibus);
             }
         }
 
-        if (promessasAtualizacao.length > 0) {
-            await Promise.all(promessasAtualizacao);
-        }
-
+        await batch.commit();
         fecharModalCampanha();
-        //carregarDados();
     } catch (error) {
         console.error("Erro ao salvar campanha:", error);
         alert("Erro ao salvar a campanha. Verifique o console.");
     }
 };
 
+// EXCLUSÃO ATÔMICA COM WRITEBATCH
 window.deletarCampanha = async function(id, nomeCampanha, tipo) {
     if (confirm(`Deseja realmente excluir a campanha "${nomeCampanha}"?`)) {
         try {
-            await deleteDoc(doc(db, "campanhas", id));
-            
-            const promessasOnibus = [];
+            const batch = writeBatch(db);
+            batch.delete(doc(db, "campanhas", id));
             
             for (let o of cacheOnibus) {
                 let alterado = false;
@@ -624,55 +681,45 @@ window.deletarCampanha = async function(id, nomeCampanha, tipo) {
                 }
 
                 if (alterado) {
-                    promessasOnibus.push(updateDoc(doc(db, "onibus", o.id), updates));
+                    batch.update(doc(db, "onibus", o.id), updates);
                 }
             }
 
-            if (promessasOnibus.length > 0) {
-                await Promise.all(promessasOnibus);
-            }
-
-            //carregarDados();
+            await batch.commit();
         } catch (error) {
             console.error("Erro ao excluir campanha:", error);
             alert("Erro ao excluir. Verifique o console.");
         }
     }
 };
-// --- SISTEMA DE VISUALIZAÇÃO RÁPIDA DE ÔNIBUS LIVRES ---
 
+// --- VISUALIZAÇÃO RÁPIDA DE ÔNIBUS LIVRES (PREFIXO + LINHA) ---
 window.abrirModalLivres = function(tipo) {
-    const hoje = new Date().toISOString().split('T')[0];
+    const hoje = getHojeLocal();
     
-    // 1. Isolar campanhas ativas do tipo clicado (Tradicional ou Backseat)
     const campanhasAtivas = cacheCampanhas.filter(c => c.fim >= hoje && (tipo === 'normal' ? (c.tipo === 'normal' || !c.tipo) : c.tipo === 'backseat'));
     
-    // 2. Extrair todos os veículos que estão atualmente com adesivo neste tipo
     const veiculosOcupados = new Set();
     campanhasAtivas.forEach(c => {
         if (c.veiculos) c.veiculos.forEach(v => veiculosOcupados.add(v));
     });
 
-    // 3. Filtrar veículos 100% livres (também ocultamos os que estão "Parados/Manutenção")
     const onibusLivres = cacheOnibus.filter(o => !veiculosOcupados.has(o.prefixo) && o.status === 'Operando');
 
-    // 4. Agrupar os veículos resultantes por Garagem
     const garagens = {};
     onibusLivres.forEach(o => {
         const g = (o.garagem && o.garagem.trim() !== '') ? o.garagem : "Outros (Sem Garagem)";
         if (!garagens[g]) garagens[g] = [];
-        garagens[g].push(o.prefixo);
+        garagens[g].push(o);
     });
 
-    // 5. Configurar Cabeçalho do Modal
     const titulo = document.getElementById("titulo-modal-livres");
     const conteudo = document.getElementById("conteudo-modal-livres");
 
     titulo.innerHTML = tipo === 'normal' 
-        ? `<i class="fa-solid fa-bullhorn text-indigo-600 mr-2"></i> Livres (Tradicional)` 
-        : `<i class="fa-solid fa-chair text-purple-600 mr-2"></i> Livres (Backseat)`;
+        ? `<i class="fa-solid fa-bullhorn text-indigo-600 mr-2"></i> Livres (Tradicional) — ${onibusLivres.length} veículos` 
+        : `<i class="fa-solid fa-chair text-purple-600 mr-2"></i> Livres (Backseat) — ${onibusLivres.length} veículos`;
 
-    // 6. Gerar os blocos visuais de Garagem + Contagem + Prefixos
     if (Object.keys(garagens).length === 0) {
         conteudo.innerHTML = `<div class="bg-white p-6 rounded-xl border border-gray-200 text-center"><p class="text-gray-500 font-medium">Nenhum veículo operando e livre no momento.</p></div>`;
     } else {
@@ -680,10 +727,10 @@ window.abrirModalLivres = function(tipo) {
         let html = '';
         
         garagensOrdenadas.forEach(g => {
-            // Ordena os números dos ônibus do menor pro maior (Ex: 4001, 4002...)
-            const prefixos = garagens[g].sort((a, b) => Number(a) - Number(b));
-            const qtd = prefixos.length;
+            const listaGaragem = garagens[g].sort((a, b) => Number(a.prefixo) - Number(b.prefixo));
+            const qtd = listaGaragem.length;
             const corBadge = tipo === 'normal' ? 'bg-indigo-100 text-indigo-800' : 'bg-purple-100 text-purple-800';
+            const corPrefixo = tipo === 'normal' ? 'text-indigo-700' : 'text-purple-700';
             
             html += `
             <div class="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
@@ -691,11 +738,12 @@ window.abrirModalLivres = function(tipo) {
                     <h4 class="font-bold text-gray-800 text-sm uppercase tracking-wider">${g}</h4>
                     <span class="${corBadge} text-xs font-bold px-3 py-1 rounded-full border border-opacity-20 border-current shadow-sm">${qtd} Livre${qtd > 1 ? 's' : ''}</span>
                 </div>
-                <div class="p-4 flex flex-wrap gap-2.5">
-                    ${prefixos.map(p => `
-                        <span class="bg-white border-2 border-gray-200 text-gray-800 text-sm font-bold px-3 py-1.5 rounded-lg shadow-sm hover:border-gray-400 transition cursor-default">
-                            ${p}
-                        </span>
+                <div class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    ${listaGaragem.map(o => `
+                        <div class="bg-white border border-gray-200 px-3 py-2 rounded-lg shadow-sm flex items-center justify-between gap-2">
+                            <span class="${corPrefixo} text-sm font-bold shrink-0">${o.prefixo}</span>
+                            <span class="text-xs text-gray-600 truncate text-right" title="${o.linha || 'Linha não informada'}">${o.linha && o.linha.trim() !== '' ? o.linha : '<em class="text-gray-400">Sem linha</em>'}</span>
+                        </div>
                     `).join('')}
                 </div>
             </div>
@@ -704,7 +752,6 @@ window.abrirModalLivres = function(tipo) {
         conteudo.innerHTML = html;
     }
 
-    // Abre o modal
     document.getElementById("modal-livres").classList.remove("hidden");
 };
 
@@ -712,5 +759,207 @@ window.fecharModalLivres = function() {
     document.getElementById("modal-livres").classList.add("hidden");
 };
 
+// --- VISUALIZAÇÃO RÁPIDA DE ÔNIBUS PARADOS / MANUTENÇÃO (PREFIXO + LINHA) ---
+window.abrirModalParados = function() {
+    const onibusParados = cacheOnibus.filter(o => o.status === 'Parado' || o.status === 'Em Manutenção');
+
+    const garagens = {};
+    onibusParados.forEach(o => {
+        const g = (o.garagem && o.garagem.trim() !== '') ? o.garagem : "Outros (Sem Garagem)";
+        if (!garagens[g]) garagens[g] = [];
+        garagens[g].push(o);
+    });
+
+    const conteudo = document.getElementById("conteudo-modal-parados");
+
+    if (Object.keys(garagens).length === 0) {
+        conteudo.innerHTML = `<div class="bg-white p-6 rounded-xl border border-gray-200 text-center"><p class="text-gray-500 font-medium">Nenhum veículo parado ou em manutenção no momento.</p></div>`;
+    } else {
+        const garagensOrdenadas = Object.keys(garagens).sort();
+        let html = '';
+        
+        garagensOrdenadas.forEach(g => {
+            const listaGaragem = garagens[g].sort((a, b) => Number(a.prefixo) - Number(b.prefixo));
+            const qtd = listaGaragem.length;
+            
+            html += `
+            <div class="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+                <div class="bg-gray-50 px-4 py-3 border-b border-gray-200 flex justify-between items-center">
+                    <h4 class="font-bold text-gray-800 text-sm uppercase tracking-wider">${g}</h4>
+                    <span class="bg-amber-100 text-amber-800 text-xs font-bold px-3 py-1 rounded-full shadow-sm">${qtd} Veículo${qtd > 1 ? 's' : ''}</span>
+                </div>
+                <div class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    ${listaGaragem.map(o => {
+                        const badgeStatus = o.status === 'Em Manutenção'
+                            ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 shrink-0">Manutenção</span>`
+                            : `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 shrink-0">Parado</span>`;
+                        return `
+                        <div class="bg-white border border-gray-200 px-3 py-2 rounded-lg shadow-sm flex flex-col gap-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-gray-900 text-sm font-bold">${o.prefixo}</span>
+                                ${badgeStatus}
+                            </div>
+                            <span class="text-xs text-gray-600 truncate" title="${o.linha || 'Linha não informada'}">${o.linha && o.linha.trim() !== '' ? o.linha : '<em class="text-gray-400">Sem linha</em>'}</span>
+                        </div>
+                        `;
+                    }).join('')}
+                </div>
+            </div>
+            `;
+        });
+        conteudo.innerHTML = html;
+    }
+
+    document.getElementById("modal-parados").classList.remove("hidden");
+};
+
+window.fecharModalParados = function() {
+    document.getElementById("modal-parados").classList.add("hidden");
+};
+
+// --- GERADOR DE RELATÓRIO COMPLETO OU PERSONALIZADO ---
+window.abrirModalRelatorio = function() {
+    document.getElementById("feedback-copia").classList.add("hidden");
+    gerarPreviewRelatorio();
+    document.getElementById("modal-relatorio").classList.remove("hidden");
+};
+
+window.fecharModalRelatorio = function() {
+    document.getElementById("modal-relatorio").classList.add("hidden");
+};
+
+window.gerarPreviewRelatorio = function() {
+    const tipo = document.getElementById("relatorio-tipo").value;
+    const garagemFiltro = document.getElementById("relatorio-garagem").value;
+    const statusFiltro = document.getElementById("relatorio-status").value;
+    const hoje = getHojeLocal();
+    const dataFormatada = formatarData(hoje);
+
+    let frotaFiltrada = [...cacheOnibus];
+    if (garagemFiltro !== 'todas') {
+        frotaFiltrada = frotaFiltrada.filter(o => o.garagem === garagemFiltro);
+    }
+    if (statusFiltro !== 'todos') {
+        frotaFiltrada = frotaFiltrada.filter(o => o.status === statusFiltro);
+    }
+
+    const campanhasAtivasTrad = cacheCampanhas.filter(c => c.fim >= hoje && (c.tipo === 'normal' || !c.tipo));
+    const campanhasAtivasBack = cacheCampanhas.filter(c => c.fim >= hoje && c.tipo === 'backseat');
+
+    const ocupadosTrad = new Set();
+    campanhasAtivasTrad.forEach(c => (c.veiculos || []).forEach(v => ocupadosTrad.add(v)));
+
+    const ocupadosBack = new Set();
+    campanhasAtivasBack.forEach(c => (c.veiculos || []).forEach(v => ocupadosBack.add(v)));
+
+    let linhas = [];
+    linhas.push(`*RELATÓRIO CONTROL-BUSS — ${dataFormatada}*`);
+    if (garagemFiltro !== 'todas') linhas.push(`Garagem: *${garagemFiltro}*`);
+    if (statusFiltro !== 'todos') linhas.push(`Status: *${statusFiltro}*`);
+    linhas.push(`========================================`);
+
+    if (tipo === 'completo') {
+        const total = frotaFiltrada.length;
+        const operando = frotaFiltrada.filter(o => o.status === 'Operando').length;
+        const parados = frotaFiltrada.filter(o => o.status !== 'Operando').length;
+        const livresTrad = frotaFiltrada.filter(o => !ocupadosTrad.has(o.prefixo) && o.status === 'Operando').length;
+        const livresBack = frotaFiltrada.filter(o => !ocupadosBack.has(o.prefixo) && o.status === 'Operando').length;
+
+        linhas.push(`\n*RESUMO GERAL*`);
+        linhas.push(`• Frota Total: ${total}`);
+        linhas.push(`• Operando: ${operando}`);
+        linhas.push(`• Parados / Manutenção: ${parados}`);
+        linhas.push(`• Livres (Tradicional): ${livresTrad}`);
+        linhas.push(`• Livres (Backseat): ${livresBack}`);
+
+        linhas.push(`\n*CAMPANHAS ATIVAS (${campanhasAtivasTrad.length + campanhasAtivasBack.length})*`);
+        [...campanhasAtivasTrad, ...campanhasAtivasBack].forEach(c => {
+            const tag = c.tipo === 'backseat' ? '[Backseat]' : '[Tradicional]';
+            linhas.push(`• ${c.nome} ${tag} — Venc: ${formatarData(c.fim)} (${(c.veiculos || []).length} veículos)`);
+        });
+
+        linhas.push(`\n*DETALHAMENTO DA FROTA (${frotaFiltrada.length})*`);
+        frotaFiltrada.forEach(o => {
+            const linha = o.linha || 'Sem linha';
+            const trad = o.campanha ? `Trad: ${o.campanha}` : 'Trad: Livre';
+            const back = o.campanha_backseat ? `Back: ${o.campanha_backseat}` : 'Back: Livre';
+            linhas.push(`• ${o.prefixo} (${o.garagem || '-'}) | ${linha} | ${o.status} | ${trad} | ${back}`);
+        });
+    } 
+    else if (tipo === 'livres_tradicional' || tipo === 'livres_backseat') {
+        const isTrad = tipo === 'livres_tradicional';
+        const setOcupados = isTrad ? ocupadosTrad : ocupadosBack;
+        const livres = frotaFiltrada.filter(o => !setOcupados.has(o.prefixo) && (statusFiltro === 'todos' ? o.status === 'Operando' : true));
+
+        linhas.push(`\n*VEÍCULOS LIVRES — ${isTrad ? 'TRADICIONAL' : 'BACKSEAT'} (${livres.length})*`);
+        const porGaragem = {};
+        livres.forEach(o => {
+            const g = o.garagem || 'Sem Garagem';
+            if (!porGaragem[g]) porGaragem[g] = [];
+            porGaragem[g].push(o);
+        });
+
+        Object.keys(porGaragem).sort().forEach(g => {
+            linhas.push(`\n*${g} (${porGaragem[g].length}):*`);
+            porGaragem[g].forEach(o => {
+                linhas.push(`  - ${o.prefixo} (${o.linha || 'Sem linha'})`);
+            });
+        });
+    } 
+    else if (tipo === 'parados') {
+        const parados = frotaFiltrada.filter(o => o.status === 'Parado' || o.status === 'Em Manutenção');
+        linhas.push(`\n*VEÍCULOS PARADOS / MANUTENÇÃO (${parados.length})*`);
+        const porGaragem = {};
+        parados.forEach(o => {
+            const g = o.garagem || 'Sem Garagem';
+            if (!porGaragem[g]) porGaragem[g] = [];
+            porGaragem[g].push(o);
+        });
+
+        Object.keys(porGaragem).sort().forEach(g => {
+            linhas.push(`\n*${g} (${porGaragem[g].length}):*`);
+            porGaragem[g].forEach(o => {
+                linhas.push(`  - ${o.prefixo} [${o.status}] — ${o.linha || 'Sem linha'}`);
+            });
+        });
+    } 
+    else if (tipo === 'campanhas') {
+        const todasAtivas = [...campanhasAtivasTrad, ...campanhasAtivasBack];
+        linhas.push(`\n*CAMPANHAS ATIVAS (${todasAtivas.length})*`);
+        todasAtivas.forEach(c => {
+            const tag = c.tipo === 'backseat' ? 'Backseat' : 'Tradicional';
+            linhas.push(`\n*${c.nome}* (${tag})`);
+            linhas.push(`Período: ${formatarData(c.inicio)} até ${formatarData(c.fim)}`);
+            const veiculosCamp = cacheOnibus.filter(o => (c.veiculos || []).includes(o.prefixo));
+            veiculosCamp.forEach(o => {
+                linhas.push(`  - ${o.prefixo} (${o.garagem || '-'}) — ${o.linha || 'Sem linha'}`);
+            });
+        });
+    }
+
+    document.getElementById("conteudo-relatorio").innerText = linhas.join('\n');
+};
+
+window.copiarRelatorioTexto = function() {
+    const texto = document.getElementById("conteudo-relatorio").innerText;
+    navigator.clipboard.writeText(texto).then(() => {
+        const fb = document.getElementById("feedback-copia");
+        fb.classList.remove("hidden");
+        setTimeout(() => fb.classList.add("hidden"), 3000);
+    });
+};
+
+window.imprimirRelatorio = function() {
+    const texto = document.getElementById("conteudo-relatorio").innerText;
+    const janela = window.open('', '_blank');
+    janela.document.write(`
+        <html>
+        <head><title>Relatório Control-Buss</title></head>
+        <body style="font-family: monospace; white-space: pre-wrap; padding: 24px; line-height: 1.5; font-size: 13px;">${texto}</body>
+        </html>
+    `);
+    janela.document.close();
+    janela.print();
+};
 
 window.onload = carregarDados;
