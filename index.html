@@ -57,7 +57,7 @@
                 <div class="bg-emerald-50 text-emerald-600 p-3 rounded-lg"><i class="fa-solid fa-circle-check text-lg"></i></div>
             </div>
             
-            <!-- 3. Parados/Manut. - AGORA CLICÁVEL -->
+            <!-- 3. Parados/Manut. -->
             <div onclick="abrirModalParados()" class="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex items-center justify-between cursor-pointer hover:bg-amber-50 hover:border-amber-300 transition group">
                 <div>
                     <p class="text-sm font-medium text-gray-500 group-hover:text-amber-700 transition">Parados/Manut.</p>
@@ -138,16 +138,19 @@
             </div>
         </section>
 
-        <!-- SECTION: CAMPANHAS NORMAIS -->
+        <!-- SECTION: CAMPANHAS NORMAIS (MÁXIMO 10 VISÍVEIS + ROLAGEM) -->
         <section class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-            <div class="p-6 border-b border-gray-200">
-                <h2 class="text-lg font-bold text-gray-900">Campanhas Registradas (Tradicionais)</h2>
-                <p class="text-sm text-gray-500 mt-0.5">Acompanhe as campanhas tradicionais ativas e agendadas</p>
+            <div class="p-6 border-b border-gray-200 flex justify-between items-center flex-wrap gap-2">
+                <div>
+                    <h2 class="text-lg font-bold text-gray-900">Campanhas Registradas (Tradicionais)</h2>
+                    <p class="text-sm text-gray-500 mt-0.5">Mais recentes no topo • Exibindo até 10 por tela (role para ver mais)</p>
+                </div>
+                <span id="contador-campanhas-normal" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">0 campanhas</span>
             </div>
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto max-h-[540px] overflow-y-auto">
                 <table class="w-full text-left border-collapse">
-                    <thead>
-                        <tr class="bg-gray-50 text-gray-600 uppercase text-xs tracking-wider border-b border-gray-200">
+                    <thead class="sticky top-0 z-10 bg-gray-50 shadow-sm">
+                        <tr class="text-gray-600 uppercase text-xs tracking-wider border-b border-gray-200">
                             <th class="py-3 px-6">Campanha</th>
                             <th class="py-3 px-6">Qtd. Veículos</th>
                             <th class="py-3 px-6">Início</th>
@@ -163,16 +166,19 @@
             </div>
         </section>
 
-        <!-- SECTION: CAMPANHAS BACKSEAT -->
+        <!-- SECTION: CAMPANHAS BACKSEAT (MÁXIMO 10 VISÍVEIS + ROLAGEM) -->
         <section class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-            <div class="p-6 border-b border-gray-200">
-                <h2 class="text-lg font-bold text-purple-800">Campanhas Backseat Registradas</h2>
-                <p class="text-sm text-gray-500 mt-0.5">Acompanhe as campanhas internas (Backseat) ativas e agendadas</p>
+            <div class="p-6 border-b border-gray-200 flex justify-between items-center flex-wrap gap-2">
+                <div>
+                    <h2 class="text-lg font-bold text-purple-800">Campanhas Backseat Registradas</h2>
+                    <p class="text-sm text-gray-500 mt-0.5">Mais recentes no topo • Exibindo até 10 por tela (role para ver mais)</p>
+                </div>
+                <span id="contador-campanhas-backseat" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-purple-50 text-purple-700">0 campanhas</span>
             </div>
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto max-h-[540px] overflow-y-auto">
                 <table class="w-full text-left border-collapse">
-                    <thead>
-                        <tr class="bg-gray-50 text-gray-600 uppercase text-xs tracking-wider border-b border-gray-200">
+                    <thead class="sticky top-0 z-10 bg-gray-50 shadow-sm">
+                        <tr class="text-gray-600 uppercase text-xs tracking-wider border-b border-gray-200">
                             <th class="py-3 px-6">Campanha Backseat</th>
                             <th class="py-3 px-6">Qtd. Veículos</th>
                             <th class="py-3 px-6">Início</th>
@@ -188,16 +194,19 @@
             </div>
         </section>
 
-        <!-- SECTION: CAMPANHAS VENCIDAS -->
-        <section class="bg-gray-50 rounded-xl border border-gray-200 shadow-sm overflow-hidden opacity-90">
-            <div class="p-6 border-b border-gray-200">
-                <h2 class="text-lg font-bold text-rose-700"><i class="fa-solid fa-clock-rotate-left mr-2"></i>Campanhas Vencidas (Histórico)</h2>
-                <p class="text-sm text-gray-500 mt-0.5">Campanhas encerradas. Clique para ver os veículos que participaram para auxiliar na remoção.</p>
+        <!-- SECTION: CAMPANHAS VENCIDAS (MÁXIMO 10 VISÍVEIS + ROLAGEM) -->
+        <section class="bg-gray-50 rounded-xl border border-gray-200 shadow-sm overflow-hidden opacity-95">
+            <div class="p-6 border-b border-gray-200 flex justify-between items-center flex-wrap gap-2">
+                <div>
+                    <h2 class="text-lg font-bold text-rose-700"><i class="fa-solid fa-clock-rotate-left mr-2"></i>Campanhas Vencidas (Histórico)</h2>
+                    <p class="text-sm text-gray-500 mt-0.5">Ordenadas da mais recente para a mais antiga • Exibindo até 10 por tela (role para ver mais)</p>
+                </div>
+                <span id="contador-campanhas-vencidas" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-800">0 vencidas</span>
             </div>
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto max-h-[540px] overflow-y-auto bg-white">
                 <table class="w-full text-left border-collapse">
-                    <thead>
-                        <tr class="bg-gray-100 text-gray-600 uppercase text-xs tracking-wider border-b border-gray-200">
+                    <thead class="sticky top-0 z-10 bg-gray-100 shadow-sm">
+                        <tr class="text-gray-600 uppercase text-xs tracking-wider border-b border-gray-200">
                             <th class="py-3 px-6">Campanha Encerrada</th>
                             <th class="py-3 px-6">Qtd. Veículos</th>
                             <th class="py-3 px-6">Início</th>
@@ -266,14 +275,14 @@
         </div>
     </div>
 
-    <!-- MODAL: CADASTRAR / EDITAR CAMPANHA (NORMAIS E BACKSEAT) -->
-    <div id="modal-campanha" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 hidden backdrop-blur-sm p-4">
-        <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden transform transition-all">
-            <div class="px-6 py-4 bg-gray-50 border-b border-gray-200 flex justify-between items-center">
+    <!-- MODAL: CADASTRAR / EDITAR CAMPANHA (COM BUSCA, FILTRO POR GARAGEM, ENTRADA RÁPIDA E GRADE COMPACTA) -->
+    <div id="modal-campanha" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 hidden backdrop-blur-sm p-3 sm:p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full overflow-hidden transform transition-all flex flex-col max-h-[92vh]">
+            <div class="px-6 py-4 bg-gray-50 border-b border-gray-200 flex justify-between items-center shrink-0">
                 <h3 id="titulo-modal-campanha" class="text-base font-bold text-gray-900">Cadastrar Nova Campanha</h3>
                 <button onclick="fecharModalCampanha()" class="text-gray-400 hover:text-gray-600"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
-            <form id="form-campanha" onsubmit="salvarCampanha(event)" class="p-6 space-y-4">
+            <form id="form-campanha" onsubmit="salvarCampanha(event)" class="p-5 sm:p-6 space-y-4 overflow-y-auto flex-grow">
                 <input type="hidden" id="campanha-id" value=""> 
                 <input type="hidden" id="campanha-tipo" value="normal">
                 
@@ -281,7 +290,7 @@
                     <label class="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">Nome da Campanha *</label>
                     <input type="text" id="campanha-nome" required placeholder="Ex: Campanha Aniversário da Cidade" class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">Data Inicial *</label>
                         <input type="date" id="campanha-inicio" required class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
@@ -291,18 +300,72 @@
                         <input type="date" id="campanha-fim" required class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
                     </div>
                 </div>
-                <div>
-                    <div class="flex justify-between items-center mb-1">
-                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-600">Selecione os Ônibus (Múltiplos) *</label>
-                        <button type="button" onclick="selecionarTodosOnibus(true)" class="text-xs text-indigo-600 hover:underline">Selecionar Todos</button>
+
+                <!-- PAINEL RÁPIDO DE SELEÇÃO DE ÔNIBUS -->
+                <div class="space-y-2.5 border-t border-gray-200 pt-3">
+                    <div class="flex flex-wrap justify-between items-center gap-2">
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-gray-700">
+                            Veículos Selecionados: <span id="contador-selecionados-modal" class="ml-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white font-bold">0</span>
+                        </label>
+                        <div class="flex items-center gap-3">
+                            <button type="button" onclick="selecionarVisiveisCampanha(true)" class="text-xs font-medium text-indigo-600 hover:underline">Marcar visíveis</button>
+                            <button type="button" onclick="limparSelecaoCampanha()" class="text-xs font-medium text-rose-600 hover:underline">Limpar seleção</button>
+                        </div>
                     </div>
-                    <div id="lista-checkbox-onibus" class="max-h-48 overflow-y-auto border border-gray-300 rounded-lg p-2 space-y-1 bg-gray-50">
+
+                    <!-- Chips dos veículos já marcados -->
+                    <div id="chips-onibus-selecionados" class="flex flex-wrap gap-1.5 min-h-[28px] p-2 bg-indigo-50/60 border border-indigo-100 rounded-lg text-xs">
+                        <span class="text-gray-400 italic">Nenhum veículo selecionado ainda.</span>
+                    </div>
+
+                    <!-- Entrada rápida de múltiplos prefixos (vírgula, espaço, ponto e vírgula ou linha) -->
+                    <div class="bg-gray-50 border border-gray-200 rounded-xl p-2.5 space-y-1.5">
+                        <label for="entrada-rapida-prefixos" class="block text-[11px] font-semibold uppercase tracking-wider text-gray-600">
+                            Colar / Digitar Vários Prefixos (separe por vírgula ou espaço)
+                        </label>
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <input type="text" id="entrada-rapida-prefixos"
+                                onkeydown="if(event.key==='Enter'){event.preventDefault(); aplicarPrefixosRapidosCampanha();}"
+                                placeholder="Ex: 4001, 4005, 4012 ou 4001 4005 4012"
+                                class="flex-grow px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <button type="button" onclick="aplicarPrefixosRapidosCampanha()"
+                                class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition shadow-sm flex items-center justify-center gap-1.5 shrink-0">
+                                <i class="fa-solid fa-check-double"></i>
+                                <span>Marcar prefixos</span>
+                            </button>
+                        </div>
+                        <p id="feedback-prefixos-rapidos" class="text-[11px] text-gray-500 hidden"></p>
+                    </div>
+
+                    <!-- Busca rápida + Filtro somente livres -->
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <div class="relative flex-grow">
+                            <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400"><i class="fa-solid fa-search text-xs"></i></span>
+                            <input type="text" id="busca-onibus-modal" oninput="renderizarGradeOnibusModal()" placeholder="Buscar prefixo (ex: 4001) ou linha..." class="w-full pl-8 pr-8 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <button type="button" onclick="document.getElementById('busca-onibus-modal').value=''; renderizarGradeOnibusModal();" class="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-400 hover:text-gray-600" title="Limpar busca">
+                                <i class="fa-solid fa-xmark text-xs"></i>
+                            </button>
+                        </div>
+                        <label class="inline-flex items-center gap-1.5 px-3 py-2 bg-gray-100 border border-gray-300 rounded-lg text-xs font-medium text-gray-700 cursor-pointer shrink-0 select-none">
+                            <input type="checkbox" id="filtro-apenas-livres-modal" onchange="renderizarGradeOnibusModal()" class="rounded text-indigo-600 focus:ring-indigo-500">
+                            <span>Só livres</span>
+                        </label>
+                    </div>
+
+                    <!-- Botões de filtro por garagem -->
+                    <div id="filtros-garagem-modal" class="flex flex-wrap gap-1.5">
+                        <!-- Preenchido via JS -->
+                    </div>
+
+                    <!-- Grade compacta multi-colunas de veículos -->
+                    <div id="lista-checkbox-onibus" class="max-h-60 overflow-y-auto border border-gray-300 rounded-xl p-2.5 bg-gray-50 grid grid-cols-2 sm:grid-cols-3 gap-2">
                         <!-- Preenchido dinamicamente via JS -->
                     </div>
                 </div>
+
                 <div class="flex justify-end space-x-3 pt-4 border-t border-gray-200">
                     <button type="button" onclick="fecharModalCampanha()" class="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition">Cancelar</button>
-                    <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition shadow-sm">Salvar Campanha</button>
+                    <button type="submit" class="px-5 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition shadow-sm">Salvar Campanha</button>
                 </div>
             </form>
         </div>
